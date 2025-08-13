@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TPL Trakker - User Dashboard</title>
+  <link rel="stylesheet" href="style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Josephine+Sans:wght@300;400;600;700&family=Gudea:wght@400;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+  <!-- Login Section -->
+  <div id="loginSection" class="login-container">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="tpl-logo">
+          <span class="tpl-text">TPL</span>
+          <span class="trakker-text">Trakker</span>
+        </div>
+        <div class="brand-tagline">Safety • Innovation • Connectivity</div>
+      </div>
+      
+      <div class="login-content">
+        <h1>Device Access</h1>
+        <p>Enter your device credentials to view monitoring data</p>
+        
+        <form id="loginForm">
+          <div class="form-group">
+            <label>Device ID</label>
+            <input type="text" id="deviceId" placeholder="Enter your device ID" required />
+          </div>
+          <div class="form-group">
+            <label>Password</label>
+            <input type="password" id="password" placeholder="Enter device password" required />
+          </div>
+          <button type="submit" class="form-btn primary">Access Dashboard</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dashboard Section (hidden initially) -->
+  <div id="dashboardSection" style="display: none">
+    <header>
+      <div class="header-container">
+        <div class="header-info">
+          <div class="brand-section">
+            <div class="tpl-logo">
+              <span class="tpl-text">TPL</span>
+              <span class="trakker-text">Trakker</span>
+            </div>
+            <div class="brand-tagline">Safety • Innovation • Connectivity</div>
+          </div>
+          <div class="page-title">
+            <h1>Weight Monitor</h1>
+            <p id="deviceInfo" class="device-info">Loading device info...</p>
+          </div>
+        </div>
+        <button id="logoutBtn" class="header-btn secondary">
+          <span class="btn-icon">↗</span>
+          Logout
+        </button>
+      </div>
+    </header>
+
+    <div class="dashboard-content">
+      <div class="metrics-grid">
+        <div class="metric-card primary">
+          <div class="metric-header">
+            <h3>Current Weight</h3>
+            <div class="metric-icon">⚖</div>
+          </div>
+          <div class="metric-value">
+            <span id="weight" class="value">--</span>
+            <span class="unit">kg</span>
+          </div>
+          <div class="metric-status">Real-time measurement</div>
+        </div>
+
+        <div class="metric-card secondary">
+          <div class="metric-header">
+            <h3>Percentage</h3>
+            <div class="metric-icon">📊</div>
+          </div>
+          <div class="metric-value">
+            <span id="percentage" class="value">--</span>
+            <span class="unit">%</span>
+          </div>
+          <div class="percentage-visual">
+            <div class="percentage-bar">
+              <div class="percentage-fill" id="percentageFill"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="chart-section">
+        <div class="chart-header">
+          <h2>Historical Data</h2>
+          <div class="chart-subtitle">Weight monitoring trends and analytics</div>
+        </div>
+        <div class="chart-container">
+          <canvas id="weightChart"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let chart = null;
+    let dataInterval = null;
+
+    document.addEventListener("DOMContentLoaded", function () {
+      checkLoginStatus();
+
+      document
+        .getElementById("loginForm")
+        .addEventListener("submit", handleLogin);
+      document
+        .getElementById("logoutBtn")
+        .addEventListener("click", handleLogout);
+    });
+
+    function checkLoginStatus() {
+      const deviceId = localStorage.getItem("deviceId");
+      const password = localStorage.getItem("password");
+
+      if (deviceId && password) {
+        showDashboard();
+        startDataFetching();
+      } else {
+        showLogin();
+      }
+    }
+
+    async function handleLogin(e) {
+      e.preventDefault();
+
+      const deviceId = document.getElementById("deviceId").value;
+      const password = document.getElementById("password").value;
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+
+      // Show loading state
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = `<span class="loading-spinner small"></span>Connecting...`;
+
+      try {
+        const response = await fetch("/api/user/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ deviceId, password }),
+        });
+
+        if (response.ok) {
+          const result = await response.json();
+
+          localStorage.setItem("deviceId", deviceId);
+          localStorage.setItem("password", password);
+          localStorage.setItem("deviceName", result.deviceName);
+
+          showDashboard();
+          startDataFetching();
+        } else {
+          showMessage("Invalid credentials! Please check your Device ID and password.", "error");
+        }
+      } catch (error) {
+        console.error("Login error:", error);
+        showMessage("Connection failed. Please check your internet connection and try again.", "error");
+      } finally {
+        // Reset button
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = `Access Dashboard`;
+      }
+    }
+
+    function handleLogout() {
+      localStorage.removeItem("deviceId");
+      localStorage.removeItem("password");
+      localStorage.removeItem("deviceName");
+
+      if (dataInterval) {
+        clearInterval(dataInterval);
+        dataInterval = null;
+      }
+
+      showLogin();
+      if (chart) {
+        chart.destroy();
+        chart = null;
+      }
+
+      document.getElementById("loginForm").reset();
+    }
+
+    function showLogin() {
+      document.getElementById("loginSection").style.display = "flex";
+      document.getElementById("dashboardSection").style.display = "none";
+    }
+
+    function showDashboard() {
+      document.getElementById("loginSection").style.display = "none";
+      document.getElementById("dashboardSection").style.display = "block";
+
+      const deviceName = localStorage.getItem("deviceName") || "Unknown Device";
+      document.getElementById("deviceInfo").textContent = `Device: ${deviceName}`;
+    }
+
+    async function fetchData() {
+      const deviceId = localStorage.getItem("deviceId");
+      const password = localStorage.getItem("password");
+
+      if (!deviceId || !password) {
+        handleLogout();
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          `/api/loadcell/readings/${deviceId}?password=${password}`
+        );
+
+        if (response.status === 401) {
+          showMessage("Session expired. Please login again.", "error");
+          handleLogout();
+          return;
+        }
+
+        const data = await response.json();
+        const sortedData = [...data].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+
+        if (sortedData.length > 0) {
+          const latest = sortedData[sortedData.length - 1];
+          const weight = latest.weight.toFixed(1);
+          const percentage = latest.percentage.toFixed(1);
+          
+          document.getElementById("weight").textContent = weight;
+          document.getElementById("percentage").textContent = percentage;
+          
+          // Update percentage visual
+          const percentageFill = document.getElementById("percentageFill");
+          if (percentageFill) {
+            percentageFill.style.width = `${percentage}%`;
+          }
+
+          updateChart(sortedData);
+        } else {
+          document.getElementById("weight").textContent = "--";
+          document.getElementById("percentage").textContent = "--";
+          const percentageFill = document.getElementById("percentageFill");
+          if (percentageFill) {
+            percentageFill.style.width = "0%";
+          }
+        }
+
+      } catch (error) {
+        console.error("Error fetching data:", error);
+        showMessage("Error fetching device data. Retrying...", "warning");
+      }
+    }
+
+    function updateChart(data) {
+      const labels = data.slice(-20).map((d) =>
+        new Date(d.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      );
+      const weightData = data.slice(-20).map((d) => d.weight);
+
+      if (chart) {
+        // Just update the chart data instead of recreating it
+        chart.data.labels = labels;
+        chart.data.datasets[0].data = weightData;
+        chart.update('none'); // Smooth update without animation
+      } else {
+        const ctx = document.getElementById("weightChart").getContext("2d");
+        chart = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels: labels,
+            datasets: [
+              {
+                label: "Weight (kg)",
+                data: weightData,
+                borderColor: "#A72C32",
+                backgroundColor: "rgba(167, 44, 50, 0.1)",
+                tension: 0.4,
+                borderWidth: 3,
+                pointBackgroundColor: "#A72C32",
+                pointBorderColor: "#FFFFFF",
+                pointBorderWidth: 2,
+                pointRadius: 5,
+                pointHoverRadius: 8,
+                fill: true
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: {
+                display: false
+              },
+              tooltip: {
+                backgroundColor: "#333333",
+                titleColor: "#FFFFFF",
+                bodyColor: "#FFFFFF",
+                borderColor: "#A72C32",
+                borderWidth: 1,
+                cornerRadius: 8,
+                displayColors: false
+              }
+            },
+            scales: {
+              x: { 
+                ticks: { 
+                  color: "#999999",
+                  font: {
+                    family: "Gudea",
+                    size: 12
+                  }
+                },
+                grid: {
+                  color: "rgba(255, 255, 255, 0.1)"
+                }
+              },
+              y: { 
+                ticks: { 
+                  color: "#999999",
+                  font: {
+                    family: "Gudea",
+                    size: 12
+                  }
+                },
+                grid: {
+                  color: "rgba(255, 255, 255, 0.1)"
+                }
+              },
+            },
+            interaction: {
+              intersect: false,
+              mode: 'index'
+            },
+            elements: {
+              point: {
+                hoverBackgroundColor: "#A72C32"
+              }
+            }
+          },
+        });
+      }
+    }
+
+    function startDataFetching() {
+      fetchData();
+      if (dataInterval) {
+        clearInterval(dataInterval);
+      }
+      dataInterval = setInterval(fetchData, 10000);
+    }
+
+    function showMessage(message, type) {
+      // Remove existing message if any
+      const existingMessage = document.querySelector(".message");
+      if (existingMessage) {
+        existingMessage.remove();
+      }
+
+      // Create message element
+      const messageDiv = document.createElement("div");
+      messageDiv.className = `message ${type}`;
+      messageDiv.innerHTML = `
+        <div class="message-content">
+          <span class="message-icon">${type === 'success' ? '✓' : type === 'warning' ? '⚠' : '⚠'}</span>
+          <span class="message-text">${message}</span>
+        </div>
+      `;
+
+      // Insert message
+      const targetElement = document.getElementById("dashboardSection").style.display === "none" 
+        ? document.querySelector(".login-card")
+        : document.querySelector("header");
+        
+      if (targetElement) {
+        targetElement.insertAdjacentElement("afterend", messageDiv);
+      }
+
+      // Remove message after 5 seconds
+      setTimeout(() => {
+        messageDiv.remove();
+      }, 5000);
+    }
+  </script>
+</body>
+
+</html>
